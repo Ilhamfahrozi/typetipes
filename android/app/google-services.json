@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "583395095829",
+    "project_id": "typetipes",
+    "storage_bucket": "typetipes.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:583395095829:android:93cfb12d32a21292dd251c",
+        "android_client_info": {
+          "package_name": "com.example.typetipes"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBCJJEFrfhB2xcYmMXva2JVGkrzdPgAqGM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

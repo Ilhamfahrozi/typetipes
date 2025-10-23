@@ -1,0 +1,93 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Users collection - Each user can only read/write their own data
+    match /users/{userId} {
+      // Anyone authenticated can read any user profile (for public profiles)
+      allow read: if request.auth != null;
+      
+      // Users can only create/update their own profile
+      allow create: if request.auth != null && request.auth.uid == userId;
+      allow update: if request.auth != null 
+                    && request.auth.uid == userId
+                    && validateUserUpdate();
+      
+      // Users can delete their own profile
+      allow delete: if request.auth != null && request.auth.uid == userId;
+      
+      // Validation function for user profile updates
+      function validateUserUpdate() {
+        let data = request.resource.data;
+        
+        // Required fields
+        return data.email is string
+          // Optional fields validation
+          && (!('displayName' in data) || data.displayName is string)
+          && (!('username' in data) || data.username is string)
+          && (!('photoURL' in data) || data.photoURL is string)
+          // PhotoURL size limit: max 500KB Base64 string (~375KB image)
+          && (!('photoURL' in data) || data.photoURL.size() < 500000)
+          // Stats validation
+          && (!('stats' in data) || data.stats is map);
+      }
+    }
+    
+    // Results collection - Test results
+    match /results/{resultId} {
+      // Anyone authenticated can read all results (for leaderboard)
+      allow read: if request.auth != null;
+      
+      // Users can only create results with their own userId
+      allow create: if request.auth != null 
+                    && request.resource.data.userId == request.auth.uid
+                    && validateResultCreate();
+      
+      // Users can only update/delete their own results
+      allow update: if request.auth != null 
+                    && resource.data.userId == request.auth.uid;
+      allow delete: if request.auth != null 
+                    && resource.data.userId == request.auth.uid;
+      
+      // Validation function for result creation
+      function validateResultCreate() {
+        let data = request.resource.data;
+        
+        // Required fields
+        return data.userId is string
+          && data.email is string
+          && data.wpm is number
+          && data.accuracy is number
+          && data.testMode is string
+          && data.testType is string
+          // Optional fields
+          && (!('photoURL' in data) || data.photoURL is string)
+          && (!('displayName' in data) || data.displayName is string);
+      }
+    }
+    
+    // Drafts collection - Custom text drafts for typing practice
+    match /drafts/{draftId} {
+      // Anyone authenticated can read public drafts
+      // Users can read their own drafts (public or private)
+      allow read: if request.auth != null && (
+        resource.data.isPublic == true || 
+        resource.data.userId == request.auth.uid
+      );
+      
+      // Users can only create drafts with their own userId
+      allow create: if request.auth != null 
+                    && request.resource.data.userId == request.auth.uid;
+      
+      // Users can only update/delete their own drafts
+      allow update: if request.auth != null 
+                    && resource.data.userId == request.auth.uid;
+      allow delete: if request.auth != null 
+                    && resource.data.userId == request.auth.uid;
+    }
+    
+    // IMPORTANT: Leaderboard Query Rules
+    // Results can be filtered by testType to show only ranked/casual (not custom)
+    // This ensures fair competition - custom mode won't pollute leaderboard
+  }
+}
