@@ -6,7 +6,30 @@ A modern typing test application built with Next.js, TypeScript, and Firebase.We
 
 
 
-## ✨ Features![TypeSpeed](https://img.shields.io/badge/TypeSpeed-v1.0-yellow?style=for-the-badge) ![Next.js](https://img.shields.io/badge/Next.js-14-black?style=for-the-badge) ![Firebase](https://img.shields.io/badge/Firebase-10-orange?style=for-the-badge)
+## ✨ Features![TypeSpeed](https://img.## 📝 Lisensi
+
+Project ini dibuat untuk keperluan edukasi dan tugas Cloud Computing.
+
+## 👨‍💻 Author
+
+Dibuat dengan ❤️ oleh Ilham Fahrozi untuk tugas Cloud Computing Semester 5
+
+**GitHub Repository**: [Ilhamfahrozi/typetipes](https://github.com/Ilhamfahrozi/typetipes)
+
+---
+
+**Happy Typing! ⌨️🚀**
+
+### 🎯 Latest Updates
+
+- ✅ Timer starts on first keypress (no rush!)
+- ✅ Character display shows correct/total typed
+- ✅ Word mode counts actual words (not characters)
+- ✅ Accurate word completion detection
+- ✅ Fixed all timing and calculation bugs
+- ✅ Custom mode with no time limit
+
+#   t y p e t i p e sadge/TypeSpeed-v1.0-yellow?style=for-the-badge) ![Next.js](https://img.shields.io/badge/Next.js-14-black?style=for-the-badge) ![Firebase](https://img.shields.io/badge/Firebase-10-orange?style=for-the-badge)
 
 
 
@@ -338,5 +361,6 @@ Dibuat dengan ❤️ untuk tugas Cloud Computing
 ---
 
 **Happy Typing! ⌨️🚀**
-#   t y p e t i p e s  
+#   t y p e t i p e s 
+ 
  

@@ -130,7 +130,18 @@ export const useLocalStorage = <T,>(key: string, initialValue: T) => {
 
     try {
       const item = window.localStorage.getItem(key);
-      return item ? JSON.parse(item) : initialValue;
+      if (!item) return initialValue;
+      
+      // Try to parse JSON
+      try {
+        return JSON.parse(item);
+      } catch (parseError) {
+        // If parse fails, might be old format (plain string)
+        console.warn(`Invalid JSON in localStorage key "${key}", resetting to default`);
+        // Clean up corrupt data
+        window.localStorage.removeItem(key);
+        return initialValue;
+      }
     } catch (error) {
       console.error(`Error reading localStorage key "${key}":`, error);
       return initialValue;

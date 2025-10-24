@@ -48,6 +48,7 @@ export default function TypingTest() {
   const [userInput, setUserInput] = useState('');
   const [correctChars, setCorrectChars] = useState(0);
   const [totalChars, setTotalChars] = useState(0);
+  const [wordsCompleted, setWordsCompleted] = useState(0); // For display
   const [currentWPM, setCurrentWPM] = useState(0);
   const [currentAccuracy, setCurrentAccuracy] = useState(100);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
@@ -56,12 +57,26 @@ export default function TypingTest() {
   const [userStats, setUserStats] = useState<any>(null);
   const [userPhotoURL, setUserPhotoURL] = useState<string | undefined>(undefined);
   
+  // Save notification state
+  const [saveStatus, setSaveStatus] = useState<'saving' | 'saved' | 'error' | null>(null);
+  
   // Auto-scroll text states
   const [textOffset, setTextOffset] = useState(0); // How many chars user has completed (scrolled past)
   const [allText, setAllText] = useState(''); // Full text buffer
   
   const inputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  
+  // CRITICAL: Use refs to track real-time stats (not affected by async setState)
+  const correctCharsRef = useRef(0);
+  const totalCharsRef = useRef(0);
+  
+  // Track actual WORD COUNT by tracking previous input length
+  const wordsCompletedRef = useRef(0);
+  const previousInputLengthRef = useRef(0);
+  
+  // Timer control: Track if timer has started (starts on first keypress, not immediately)
+  const [timerStarted, setTimerStarted] = useState(false);
 
   // Auth check
   useEffect(() => {
@@ -176,12 +191,20 @@ export default function TypingTest() {
     setUserInput('');
     setCorrectChars(0);
     setTotalChars(0);
+    setWordsCompleted(0);
     setCurrentWPM(0);
     setCurrentAccuracy(100);
     setTestResult(null);
     setCurrentText('');
     setAllText('');
     setTextOffset(0);
+    setTimerStarted(false); // Reset timer started flag
+    
+    // Reset refs
+    correctCharsRef.current = 0;
+    totalCharsRef.current = 0;
+    wordsCompletedRef.current = 0;
+    previousInputLengthRef.current = 0;
     
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -191,28 +214,40 @@ export default function TypingTest() {
 
   // Start test
   const startTest = () => {
+    console.log('🚀 Starting test...', {
+      testMode,
+      gameMode,
+      timeLimit: testMode === 'time' ? timeLimit : null,
+      wordLimit: testMode === 'words' ? wordLimit : null,
+    });
+    
+    // Validate time limit for time mode
+    if (testMode === 'time') {
+      console.log(`⏰ Time mode configured: ${timeLimit} seconds`);
+    }
+    
     resetTest();
     const newText = generateText();
+    console.log(`📝 Generated text length: ${newText.length} characters`);
+    console.log(`📝 First 100 chars: "${newText.substring(0, 100)}"`);
+    
     setAllText(newText); // Store full text
     setCurrentText(newText); // Display text (will be sliced during scroll)
     setTestStarted(true);
     
-    // Start timer immediately
-    const startTime = Date.now();
-    timerRef.current = setInterval(() => {
-      const elapsed = Math.floor((Date.now() - startTime) / 1000);
-      setTimeElapsed(elapsed);
-      
-      // Auto finish for time mode
-      if (testMode === 'time' && elapsed >= timeLimit) {
-        if (timerRef.current) {
-          clearInterval(timerRef.current);
-          timerRef.current = null;
-        }
-        finishTest(inputRef.current?.value || '');
-      }
-    }, 100); // Update every 100ms for smoother display
-
+    // Capture current test settings in closure to prevent state changes mid-test
+    const currentTestMode = testMode;
+    const currentTimeLimit = timeLimit;
+    const currentGameMode = gameMode;
+    
+    console.log(`🔒 Closure captured:`, {
+      currentTestMode,
+      currentTimeLimit,
+      currentGameMode,
+    });
+    
+    console.log('⏸️ Timer ready but NOT started - will start on first keypress');
+    
     // Focus input
     setTimeout(() => inputRef.current?.focus(), 100);
   };
@@ -220,6 +255,74 @@ export default function TypingTest() {
   // Handle input change with auto-scroll
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!testStarted || testFinished) return;
+
+    // START TIMER ON FIRST KEYPRESS (not immediately when test starts)
+    if (!timerStarted && e.target.value.length === 1) {
+      console.log('⏱️ First character typed! Starting timer NOW...');
+      setTimerStarted(true);
+      
+      // CRITICAL: Set timeElapsed to 0 IMMEDIATELY on first keypress
+      // This prevents the "lag" where user can type a lot before timer updates
+      setTimeElapsed(0);
+      
+      // Capture current test settings in closure
+      const currentTestMode = testMode;
+      const currentTimeLimit = timeLimit;
+      const currentGameMode = gameMode;
+      
+      // Start timer - store start time
+      const startTime = Date.now();
+      
+      timerRef.current = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - startTime) / 1000);
+        setTimeElapsed(elapsed);
+        
+        // CRITICAL: Custom mode NEVER auto-finishes by time
+        // Only TIME mode in RANKED game mode has auto-finish by timer
+        if (currentGameMode === 'ranked' && currentTestMode === 'time') {
+          // Log every second in the last 5 seconds
+          if (currentTimeLimit - elapsed <= 5) {
+            console.log(`⏰ ${currentTimeLimit - elapsed}s remaining (elapsed: ${elapsed}/${currentTimeLimit}s)`);
+          } else {
+            // Log every 5 seconds for shorter tests, every 10 for longer
+            const logInterval = currentTimeLimit <= 30 ? 5 : 10;
+            if (elapsed % logInterval === 0 && elapsed > 0) {
+              console.log(`⏱️ Time mode progress: ${elapsed}s / ${currentTimeLimit}s (${Math.round((elapsed/currentTimeLimit)*100)}%)`);
+            }
+          }
+          
+          // Auto finish when time limit reached
+          if (elapsed >= currentTimeLimit) {
+            console.log(`🚨 TIME LIMIT REACHED! Elapsed: ${elapsed}s >= Limit: ${currentTimeLimit}s`);
+            console.log(`🚨 User typed: ${correctCharsRef.current} correct / ${totalCharsRef.current} total`);
+            console.log(`🚨 Stopping timer and calling finishTest() NOW...`);
+            
+            setTimeElapsed(elapsed);
+            
+            if (timerRef.current) {
+              clearInterval(timerRef.current);
+              timerRef.current = null;
+            }
+            
+            // Pass ref values directly
+            setTimeout(() => {
+              finishTest(
+                inputRef.current?.value || '', 
+                elapsed,
+                correctCharsRef.current,
+                totalCharsRef.current
+              );
+            }, 50);
+            return;
+          }
+        }
+        
+        // For custom mode, log elapsed time every 10 seconds
+        if (currentGameMode === 'custom' && elapsed % 10 === 0 && elapsed > 0) {
+          console.log(`⏱️ Custom mode elapsed: ${elapsed}s (NO TIME LIMIT - waiting for text completion)`);
+        }
+      }, 100);
+    }
 
     const value = e.target.value;
     const fullTextToCompare = allText.substring(textOffset); // Text from current offset
@@ -238,6 +341,28 @@ export default function TypingTest() {
     setCorrectChars(totalCorrectFromStart);
     setTotalChars(totalTypedFromStart);
     setUserInput(value);
+    
+    // CRITICAL: Update refs immediately (not async like setState)
+    correctCharsRef.current = totalCorrectFromStart;
+    totalCharsRef.current = totalTypedFromStart;
+    
+    // Detect ACTUAL space keypress by user!
+    // Compare current input with previous input to see if user just typed a space
+    const currentLength = value.length;
+    const previousLength = previousInputLengthRef.current;
+    
+    // If input got longer by 1 char AND that char is a space → user typed space!
+    if (currentLength > previousLength) {
+      const newChar = value[currentLength - 1];
+      if (newChar === ' ') {
+        wordsCompletedRef.current++;
+        setWordsCompleted(wordsCompletedRef.current); // Update state for UI
+        console.log(`🔤 SPACE typed! Words completed: ${wordsCompletedRef.current}`);
+      }
+    }
+    
+    // Update previous length for next comparison
+    previousInputLengthRef.current = currentLength;
 
     // Calculate accuracy (based on what they've typed so far)
     const accuracy = value.length > 0 ? Math.round((correct / value.length) * 100) : 100;
@@ -250,22 +375,29 @@ export default function TypingTest() {
       const wpm = Math.max(0, Math.round(words / minutes));
       setCurrentWPM(wpm);
     }
+    
+    // Count actual words typed (for word mode completion check)
+    // Use the word count from ref (counted by spaces)
+    const actualWordsTyped = wordsCompletedRef.current;
 
     // AUTO-SCROLL: Check if user completed a line (reached newline or ~50 chars)
     const CHARS_PER_LINE = 50; // Approximate chars per line
     
-    if (value.length >= CHARS_PER_LINE && correct >= CHARS_PER_LINE) {
+    if (gameMode === 'ranked' && value.length >= CHARS_PER_LINE && correct >= CHARS_PER_LINE) {
       // User finished a line! Scroll text up
       const newOffset = textOffset + CHARS_PER_LINE;
       setTextOffset(newOffset);
       setUserInput(''); // Clear input for next line
+      
+      // CRITICAL: Reset previous input length after scroll (since input is cleared)
+      previousInputLengthRef.current = 0;
       
       // Update displayed text (show from new offset)
       const remainingText = allText.substring(newOffset);
       setCurrentText(remainingText);
       
       // If running low on text, generate more
-      if (gameMode === 'ranked' && remainingText.length < 200) {
+      if (remainingText.length < 200) {
         const additionalWords = [];
         for (let i = 0; i < 100; i++) {
           additionalWords.push(WORDS[Math.floor(Math.random() * WORDS.length)]);
@@ -274,22 +406,153 @@ export default function TypingTest() {
         setAllText(newAllText);
         setCurrentText(newAllText.substring(newOffset));
       }
+      
+      // REMOVED: Dead code - gameMode can never be 'custom' here since we're inside ranked block
+      // For CUSTOM mode, check if text is finished after scrolling
+      /* if (gameMode === 'custom') {
+        const remainingChars = allText.length - newOffset;
+        
+        console.log(`� Custom mode scroll: offset ${newOffset}/${allText.length}, ${remainingChars} chars remaining`);
+        
+        // Finish if very little text remaining (less than 10 chars or less than 1 line)
+        if (remainingText.length <= 10 || remainingChars <= 10) {
+          console.log('✅ Custom text almost done (scroll detection)! Finishing test...');
+          if (timerRef.current) {
+            clearInterval(timerRef.current);
+            timerRef.current = null;
+          }
+          finishTest(value);
+          return;
+        }
+      } */
+    }
+    
+    // Check if user reached the end of ALL text (for custom mode ONLY)
+    // Custom mode finishes when ALL text is typed, NOT by timer
+    if (gameMode === 'custom') {
+      // Count total words typed (including wrong ones!)
+      const typedWords = value.trim().split(/\s+/).filter(w => w.length > 0).length;
+      const totalWordsInText = allText.trim().split(/\s+/).length;
+      const charsRemaining = allText.length - totalTypedFromStart;
+      
+      // Log progress for debugging
+      if (totalTypedFromStart % 20 === 0 || charsRemaining <= 10) {
+        console.log(`📝 Custom mode: ${totalTypedFromStart}/${allText.length} chars typed (${charsRemaining} remaining)`);
+      }
+      
+      // Finish when user has typed enough characters (total text length)
+      // Don't care if they made mistakes - just count total typed!
+      const shouldFinish = totalTypedFromStart >= allText.length;
+      
+      if (shouldFinish) {
+        console.log(`🎉 ========================================`);
+        console.log(`🎉 CUSTOM MODE COMPLETED!`);
+        console.log(`🎉 You typed ${totalTypedFromStart} characters (text length: ${allText.length})!`);
+        console.log(`🎉 ========================================`);
+        
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        
+        setTimeout(() => {
+          finishTest(value);
+        }, 50);
+        return;
+      }
     }
 
-    // Auto finish for words mode when typed enough words
-    if (testMode === 'words') {
-      const totalWordsTyped = Math.floor(totalCorrectFromStart / 5);
+    // Auto finish for words mode when typed enough words (RANKED mode)
+    if (testMode === 'words' && gameMode === 'ranked') {
+      // Count ACTUAL words by counting SPACES user has typed!
+      // 1 space = 1 word completed!
       
-      if (totalWordsTyped >= wordLimit) {
-        setTimeout(() => finishTest(value), 100);
+      // Log progress every 2 words for debugging
+      if (actualWordsTyped % 2 === 0 || actualWordsTyped >= wordLimit - 1) {
+        console.log('📊 Word mode progress:', {
+          spacesTyped: actualWordsTyped,
+          wordLimit,
+          shouldFinish: actualWordsTyped >= wordLimit
+        });
+      }
+      
+      if (actualWordsTyped >= wordLimit) {
+        console.log(`✅ Word limit reached! You typed ${actualWordsTyped} spaces = ${actualWordsTyped} words completed!`);
+        // Clear timer before finishing
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        // Use setTimeout to ensure state updates complete
+        setTimeout(() => finishTest(value), 50);
+        return; // Prevent further input processing
       }
     }
   };
 
   // Finish test
-  const finishTest = async (finalInput: string) => {
+  const finishTest = async (
+    finalInput: string, 
+    actualElapsed?: number,
+    actualCorrectChars?: number,
+    actualTotalChars?: number
+  ) => {
+    // Use provided values or fallback to state (for non-timer finishes)
+    const finalTimeElapsed = actualElapsed !== undefined ? actualElapsed : timeElapsed;
+    const finalCorrectChars = actualCorrectChars !== undefined ? actualCorrectChars : correctChars;
+    const finalTotalChars = actualTotalChars !== undefined ? actualTotalChars : totalChars;
+    
+    console.log('🔍 finishTest called with:', {
+      testFinished,
+      testMode,
+      gameMode,
+      timeElapsed: finalTimeElapsed,
+      timeElapsedFromState: timeElapsed,
+      actualElapsedParam: actualElapsed,
+      correctChars: finalCorrectChars,
+      correctCharsFromState: correctChars,
+      actualCorrectCharsParam: actualCorrectChars,
+      totalChars: finalTotalChars,
+      totalCharsFromState: totalChars,
+      actualTotalCharsParam: actualTotalChars,
+      timeLimit: testMode === 'time' ? timeLimit : 'N/A',
+      wordLimit: testMode === 'words' ? wordLimit : 'N/A',
+      allTextLength: allText.length,
+    });
+    
     // Prevent double-finishing
-    if (testFinished) return;
+    if (testFinished) {
+      console.log('⚠️ Test already finished, skipping');
+      return;
+    }
+    
+    // CRITICAL: If finalTimeElapsed is 0, log warning
+    if (finalTimeElapsed === 0 && testMode === 'time') {
+      console.warn('⚠️ WARNING: finalTimeElapsed is 0 for time mode!');
+      console.warn('⚠️ This might indicate the timer state was reset prematurely');
+    }
+    
+    // NO GUARDS FOR TIME MODE!
+    // Timer already ensures elapsed >= timeLimit before calling finishTest
+    // State updates are async, so timeElapsed state might lag behind actual elapsed time
+    
+    // Validate and log completion reason
+    if (gameMode === 'custom') {
+      console.log(`✅ Custom mode finishing (text completion): ${finalCorrectChars}/${allText.length} chars`);
+    } else if (testMode === 'time') {
+      console.log(`✅ Time mode completing at: ${finalTimeElapsed}s (limit was: ${timeLimit}s)`);
+      console.log(`✅ Final stats: ${finalCorrectChars} correct / ${finalTotalChars} total chars`);
+    } else if (testMode === 'words') {
+      console.log(`✅ Words mode completing: ${Math.floor(finalCorrectChars / 5)} words typed`);
+    }
+    
+    console.log('🏁 Finishing test NOW...', {
+      testMode,
+      gameMode,
+      finalTimeElapsed,
+      finalCorrectChars,
+      finalTotalChars,
+    });
     
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -298,25 +561,50 @@ export default function TypingTest() {
 
     setTestFinished(true);
 
-    // Use the accumulated correct chars and total chars from state
-    // (which includes all scrolled text)
-    const finalCorrectChars = correctChars;
-    const finalTotalChars = totalChars;
+    // Use the provided values (from refs) or state values
+    // Refs contain the REAL current values, not affected by async setState
+
+    console.log('🔢 Raw stats before calculation:', {
+      correctChars: finalCorrectChars,
+      totalChars: finalTotalChars,
+      finalTimeElapsed,
+      testMode,
+      gameMode,
+    });
 
     // Accuracy is based on correct chars vs total chars TYPED (not expected)
     const accuracy = finalTotalChars > 0 ? Math.round((finalCorrectChars / finalTotalChars) * 100) : 0;
     
-    // WPM calculation - ensure we have at least 1 second elapsed
-    const actualTime = Math.max(timeElapsed, 1);
+    // WPM calculation - ALWAYS use at least 1 second to prevent division by zero
+    // This prevents NaN when test finishes at 0 seconds
+    const actualTime = Math.max(finalTimeElapsed, 1);
     const minutes = actualTime / 60;
-    const words = finalCorrectChars / 5; // Standard WPM calculation
-    const finalWPM = Math.max(0, Math.round(words / minutes));
+    const words = finalCorrectChars / 5; // Standard WPM calculation (5 chars = 1 word)
+    const rawWPM = minutes > 0 ? words / minutes : 0;
+    const finalWPM = Math.max(0, Math.round(isNaN(rawWPM) ? 0 : rawWPM));
+    const finalAccuracy = isNaN(accuracy) ? 0 : Math.max(0, Math.min(100, accuracy));
+
+    console.log('📊 Test calculation:', {
+      finalCorrectChars,
+      finalTotalChars,
+      finalTimeElapsed,
+      actualTime: `${actualTime}s (minimum 1s enforced)`,
+      minutes: minutes.toFixed(2),
+      words: words.toFixed(2),
+      rawWPM: rawWPM.toFixed(2),
+      finalWPM,
+      accuracy: finalAccuracy,
+    });
+
+    // CRITICAL: Show correct chars / total chars TYPED (not total text available)
+    // This shows actual accuracy: e.g., 67/70 if typed 70 chars with 3 errors
+    const resultTotalChars = finalTotalChars; // Always show chars typed by user
 
     const result: TestResult = {
       wpm: finalWPM,
-      accuracy,
+      accuracy: finalAccuracy,
       correctChars: finalCorrectChars,
-      totalChars: allText.length, // Total expected text
+      totalChars: resultTotalChars,
       time: actualTime,
     };
 
@@ -324,11 +612,32 @@ export default function TypingTest() {
     setCurrentWPM(finalWPM);
     setCurrentAccuracy(accuracy);
 
-    // Save to Firestore
-    if (user) {
-      try {
-        // Use CRUD service to save result
-        await createTestResult({
+    // Save to Firestore - PENTING: Hanya simpan mode RANKED!
+    if (!user) {
+      console.error('❌ User not authenticated, cannot save result');
+      setSaveStatus('error');
+      return;
+    }
+
+    // HANYA simpan jika mode RANKED (bukan custom)
+    if (gameMode !== 'ranked') {
+      console.log('ℹ️ Custom mode - result not saved to leaderboard');
+      setSaveStatus(null); // No save status for custom mode
+      return;
+    }
+
+    try {
+      setSaveStatus('saving');
+      console.log('💾 Saving test result...', {
+        wpm: finalWPM,
+        accuracy,
+        testMode,
+        gameMode,
+        timeElapsed: actualTime
+      });
+
+      // Use CRUD service to save result
+      await createTestResult({
           userId: user.uid,
           email: user.email || '',
           displayName: displayName || user.displayName || user.email?.split('@')[0] || 'User',
@@ -359,13 +668,19 @@ export default function TypingTest() {
             totalWordsTyped: 0,
           };
 
-          const newTotalTests = currentStats.totalTests + 1;
-          const newTotalWordsTyped = currentStats.totalWordsTyped + Math.round(words);
-          const newAverageWPM = Math.round(
-            ((currentStats.averageWPM * currentStats.totalTests) + finalWPM) / newTotalTests
-          );
-          const newBestWPM = Math.max(currentStats.bestWPM, finalWPM);
-          const newBestAccuracy = Math.max(currentStats.bestAccuracy, accuracy);
+          // Guard against NaN values from database
+          const safeBestWPM = isNaN(currentStats.bestWPM) ? 0 : currentStats.bestWPM;
+          const safeBestAccuracy = isNaN(currentStats.bestAccuracy) ? 0 : currentStats.bestAccuracy;
+          const safeAverageWPM = isNaN(currentStats.averageWPM) ? 0 : currentStats.averageWPM;
+          const safeTotalTests = isNaN(currentStats.totalTests) ? 0 : currentStats.totalTests;
+          const safeTotalWordsTyped = isNaN(currentStats.totalWordsTyped) ? 0 : currentStats.totalWordsTyped;
+
+          const newTotalTests = safeTotalTests + 1;
+          const newTotalWordsTyped = safeTotalWordsTyped + Math.round(words);
+          const rawAverageWPM = ((safeAverageWPM * safeTotalTests) + finalWPM) / newTotalTests;
+          const newAverageWPM = Math.round(isNaN(rawAverageWPM) ? 0 : rawAverageWPM);
+          const newBestWPM = Math.max(safeBestWPM, finalWPM);
+          const newBestAccuracy = Math.max(safeBestAccuracy, finalAccuracy);
 
           await setDoc(userRef, {
             stats: {
@@ -390,12 +705,18 @@ export default function TypingTest() {
             totalWordsTyped: newTotalWordsTyped,
           });
         }
+        
+        console.log('✅ Test result saved successfully!');
+        setSaveStatus('saved');
+        
+        // Hide saved status after 3 seconds
+        setTimeout(() => setSaveStatus(null), 3000);
       } catch (error) {
-        console.error('Error saving result:', error);
+        console.error('❌ Error saving result:', error);
+        setSaveStatus('error');
         // Show error to user but don't block the UI
-        alert('Failed to save test result. Please check your connection and try again.');
+        alert('⚠️ Gagal menyimpan hasil test. Silakan cek koneksi internet Anda dan coba lagi.');
       }
-    }
   };
 
   // Keyboard shortcuts
@@ -462,7 +783,7 @@ export default function TypingTest() {
                   TYPETIPES
                 </h1>
               </div>
-              {bestWPM !== null && (
+              {bestWPM !== null && !isNaN(bestWPM) && bestWPM > 0 && (
                 <div className="hidden sm:flex items-center gap-2 neon-card px-3 py-1.5 rounded-lg">
                   <div className="text-xs text-gray-400 gaming-title">BEST</div>
                   <div className="text-xl font-black text-yellow-400 gaming-title">{bestWPM}</div>
@@ -577,11 +898,17 @@ export default function TypingTest() {
                       <div className="text-xs text-purple-400 font-bold mb-0.5">SELECTED DRAFT:</div>
                       <div className="text-base font-bold text-white gaming-title">{selectedDraft.title}</div>
                       <div className="text-xs text-gray-500 mt-0.5">{selectedDraft.content.substring(0, 80)}...</div>
+                      <div className="text-xs text-green-400 mt-1 font-bold">
+                        ⏱️ No time limit - Complete all text at your own pace
+                      </div>
                     </div>
                   ) : (
                     <div>
                       <div className="text-xs text-gray-500 font-bold mb-0.5">NO DRAFT SELECTED</div>
                       <div className="text-sm text-gray-400 gaming-title">Select a custom text to practice</div>
+                      <div className="text-xs text-green-400 mt-1 font-bold">
+                        ⏱️ Custom mode: No time limit
+                      </div>
                     </div>
                   )}
                 </div>
@@ -763,10 +1090,17 @@ export default function TypingTest() {
             <div className="grid grid-cols-3 gap-4">
               <div className="stat-card rounded-xl p-4 text-center">
                 <div className="text-xs text-yellow-400 mb-1 gaming-title font-bold">
-                  {testMode === 'time' ? '⏱️ TIME LEFT' : '⏱️ TIME'}
+                  {/* Custom mode: show ELAPSED time, not countdown */}
+                  {gameMode === 'custom' ? '⏱️ TIME ELAPSED' : testMode === 'time' ? '⏱️ TIME LEFT' : '⏱️ TIME'}
                 </div>
                 <div className="text-4xl font-black text-yellow-400 gaming-title">
-                  {testMode === 'time' ? Math.max(0, timeLimit - timeElapsed) : timeElapsed}
+                  {/* Custom mode: always show elapsed time (no countdown) */}
+                  {gameMode === 'custom' 
+                    ? timeElapsed 
+                    : testMode === 'time' 
+                      ? Math.max(0, timeLimit - timeElapsed) 
+                      : timeElapsed
+                  }
                 </div>
                 <div className="text-xs text-gray-500 mt-0.5">SECONDS</div>
               </div>
@@ -838,7 +1172,7 @@ export default function TypingTest() {
                   <span className="font-black text-yellow-400">
                     {testMode === 'time' 
                       ? `${Math.round((totalChars / (allText.length || 1)) * 100)}%`
-                      : `${Math.floor(totalChars / 5)} / ${wordLimit} words`
+                      : `${wordsCompleted} / ${wordLimit} words`
                     }
                   </span>
                 </div>
@@ -848,7 +1182,7 @@ export default function TypingTest() {
                     style={{ 
                       width: testMode === 'time'
                         ? `${Math.min(100, (totalChars / (allText.length || 1)) * 100)}%`
-                        : `${Math.min(100, (totalChars / 5 / wordLimit) * 100)}%`,
+                        : `${Math.min(100, (wordsCompleted / wordLimit) * 100)}%`,
                       backgroundSize: '200% 100%',
                       animation: 'shimmer 2s linear infinite'
                     }}
@@ -927,6 +1261,47 @@ export default function TypingTest() {
                     <div className="text-5xl mb-3 float">🎊</div>
                     <div className="text-yellow-400 font-black text-2xl gaming-title mb-2">NEW PERSONAL BEST!</div>
                     <div className="text-sm text-gray-300 font-medium">You've achieved your highest WPM score! 🚀</div>
+                  </div>
+                </div>
+              )}
+              
+              {/* Save Status Indicator */}
+              {gameMode === 'ranked' && (
+                <div className="mb-8 text-center">
+                  {saveStatus === 'saving' && (
+                    <div className="inline-flex items-center gap-2 bg-blue-900/50 border-2 border-blue-500 text-blue-200 px-6 py-3 rounded-xl text-sm font-bold fade-in">
+                      <svg className="w-5 h-5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                        <path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/>
+                      </svg>
+                      <span>Menyimpan hasil test...</span>
+                    </div>
+                  )}
+                  {saveStatus === 'saved' && (
+                    <div className="inline-flex items-center gap-2 bg-green-900/50 border-2 border-green-500 text-green-200 px-6 py-3 rounded-xl text-sm font-bold bounce-in">
+                      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 2C6.5 2 2 6.5 2 12S6.5 22 12 22 22 17.5 22 12 17.5 2 12 2M10 17L5 12L6.41 10.59L10 14.17L17.59 6.58L19 8L10 17Z"/>
+                      </svg>
+                      <span>✅ Hasil tersimpan di leaderboard!</span>
+                    </div>
+                  )}
+                  {saveStatus === 'error' && (
+                    <div className="inline-flex items-center gap-2 bg-red-900/50 border-2 border-red-500 text-red-200 px-6 py-3 rounded-xl text-sm font-bold shake">
+                      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M13 13H11V7H13M13 17H11V15H13M12 2A10 10 0 0 0 2 12A10 10 0 0 0 12 22A10 10 0 0 0 22 12A10 10 0 0 0 12 2Z"/>
+                      </svg>
+                      <span>❌ Gagal menyimpan hasil</span>
+                    </div>
+                  )}
+                </div>
+              )}
+              
+              {gameMode === 'custom' && (
+                <div className="mb-8 text-center">
+                  <div className="inline-flex items-center gap-2 bg-purple-900/50 border-2 border-purple-500 text-purple-200 px-6 py-3 rounded-xl text-sm font-bold">
+                    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M13 13H11V7H13M13 17H11V15H13M12 2A10 10 0 0 0 2 12A10 10 0 0 0 12 22A10 10 0 0 0 22 12A10 10 0 0 0 12 2Z"/>
+                    </svg>
+                    <span>ℹ️ Custom Mode - No time limit (finished by text completion)</span>
                   </div>
                 </div>
               )}
